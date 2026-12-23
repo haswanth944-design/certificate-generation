@@ -171,20 +171,26 @@ export function AuthPages({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, name, purpose }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      const rawText = await res.text();
+      let data: {
         sent?: boolean;
         challengeToken?: string;
         error?: string;
         retryAfter?: number;
-      };
+      } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
         return {
           ok: false,
           error:
             data.error ||
             (res.status === 404 || res.status === 405
-              ? 'OTP API endpoint is unavailable on this deployment. Redeploy after pushing the latest Vercel API files.'
-              : 'Could not send OTP email.'),
+              ? `OTP API endpoint missing on this deployment (HTTP ${res.status}). Push latest api/ files and redeploy.`
+              : `OTP server returned HTTP ${res.status}. ${rawText ? rawText.replace(/<[^>]*>/g, '').trim().slice(0, 140) : 'Check Vercel Function Logs.'}`),
           retryAfter: data.retryAfter,
         };
       }
