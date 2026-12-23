@@ -152,6 +152,7 @@ export function AuthPages({
   const [resendCooldown, setResendCooldown] = useState(0);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [otpSentOnce, setOtpSentOnce] = useState(false);
+  const [otpChallengeToken, setOtpChallengeToken] = useState<string>('');
 
   // Shared state
   const [submitting, setSubmitting] = useState(false);
@@ -172,15 +173,23 @@ export function AuthPages({
       });
       const data = (await res.json().catch(() => ({}))) as {
         sent?: boolean;
+        challengeToken?: string;
         error?: string;
         retryAfter?: number;
       };
       if (!res.ok) {
         return {
           ok: false,
-          error: data.error || 'Could not send OTP email.',
+          error:
+            data.error ||
+            (res.status === 404 || res.status === 405
+              ? 'OTP API endpoint is unavailable on this deployment. Redeploy after pushing the latest Vercel API files.'
+              : 'Could not send OTP email.'),
           retryAfter: data.retryAfter,
         };
+      }
+      if (data.challengeToken) {
+        setOtpChallengeToken(data.challengeToken);
       }
       return { ok: true };
     } catch {
@@ -197,6 +206,7 @@ export function AuthPages({
       setVerifyNotice(null);
       setOtpDigits(['', '', '', '', '', '']);
       setOtpSentOnce(false);
+      setOtpChallengeToken('');
       autoSentForRef.current = null;
     }
     if (mode !== 'forgot-password') setResetSent(false);
@@ -476,7 +486,11 @@ export function AuthPages({
       const res = await fetch('/api/otp/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({
+          email,
+          code,
+          ...(otpChallengeToken ? { challengeToken: otpChallengeToken } : {}),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         verified?: boolean;

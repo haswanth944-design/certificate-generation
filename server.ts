@@ -145,6 +145,59 @@ function safeEqualHex(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function signOtpChallenge(email: string, code: string): string {
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const exp = Date.now() + OTP_TTL_MS;
+  const otpHash = crypto
+    .createHmac('sha256', OTP_SECRET)
+    .update(`${email.toLowerCase().trim()}:${nonce}:${code.trim()}`)
+    .digest('hex');
+  const payload = Buffer.from(
+    JSON.stringify({ email: email.toLowerCase().trim(), nonce, exp, otpHash })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', OTP_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyOtpChallenge(token: string, email: string, code: string): { ok: boolean; error?: string } {
+  const parts = token.split('.');
+  if (parts.length !== 2) return { ok: false, error: 'Invalid verification session.' };
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', OTP_SECRET).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf-8');
+  const expBuf = Buffer.from(expectedSig, 'utf-8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, error: 'Invalid verification session.' };
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      email?: string;
+      nonce?: string;
+      exp?: number;
+      otpHash?: string;
+    };
+    if (!parsed.email || !parsed.nonce || !parsed.otpHash || typeof parsed.exp !== 'number') {
+      return { ok: false, error: 'Invalid verification session.' };
+    }
+    if (parsed.email !== email.toLowerCase().trim()) {
+      return { ok: false, error: 'OTP does not match this email address.' };
+    }
+    if (Date.now() > parsed.exp) {
+      return { ok: false, error: 'This OTP has expired. Please request a new code.' };
+    }
+    const candidateHash = crypto
+      .createHmac('sha256', OTP_SECRET)
+      .update(`${email.toLowerCase().trim()}:${parsed.nonce}:${code.trim()}`)
+      .digest('hex');
+    if (!safeEqualHex(parsed.otpHash, candidateHash)) {
+      return { ok: false, error: 'Incorrect 6-digit verification code.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Invalid verification session.' };
+  }
+}
+
 function signVerificationToken(email: string): string {
   const payload = Buffer.from(
     JSON.stringify({ email: email.toLowerCase().trim(), exp: Date.now() + 15 * 60 * 1000 })
@@ -320,6 +373,7 @@ const sendOtpSchema = z.object({
 const verifyOtpSchema = z.object({
   email: z.string().trim().email('Invalid email address.').max(200),
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
+  challengeToken: z.string().min(10).max(1000).optional(),
 });
 
 const sendCertEmailSchema = z.object({
@@ -526,7 +580,11 @@ async function startServer() {
         return;
       }
 
-      res.json({ sent: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) });
+      res.json({
+        sent: true,
+        expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+        challengeToken: signOtpChallenge(email, code),
+      });
     } catch (err) {
       otpStore.delete(email);
       const msg = err instanceof Error ? err.message : String(err);
@@ -560,6 +618,17 @@ async function startServer() {
       return;
     }
     const email = parsed.data.email.toLowerCase();
+    if (parsed.data.challengeToken) {
+      const check = verifyOtpChallenge(parsed.data.challengeToken, email, parsed.data.code);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error || 'Incorrect or expired OTP code.' });
+        return;
+      }
+      otpStore.delete(email);
+      res.json({ verified: true, verificationToken: signVerificationToken(email) });
+      return;
+    }
+
     const record = otpStore.get(email);
     if (!record) {
       res.status(400).json({ error: 'No active OTP found for this email. Request a new code.' });
