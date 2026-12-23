@@ -154,6 +154,30 @@ export function AuthPages({
   const [otpSentOnce, setOtpSentOnce] = useState(false);
   const [otpChallengeToken, setOtpChallengeToken] = useState<string>('');
 
+  const readStoredTokens = (emailKey: string): string[] => {
+    try {
+      const raw = sessionStorage.getItem(`cf_otp_tokens:${emailKey}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed)
+        ? parsed.filter((t): t is string => typeof t === 'string').slice(0, 5)
+        : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const storeChallengeToken = (emailKey: string, token: string) => {
+    setOtpChallengeToken(token);
+    try {
+      const next = [token, ...readStoredTokens(emailKey).filter((t) => t !== token)].slice(0, 5);
+      sessionStorage.setItem(`cf_otp_tokens:${emailKey}`, JSON.stringify(next));
+      sessionStorage.setItem(`cf_otp_last_sent:${emailKey}`, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   // Shared state
   const [submitting, setSubmitting] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -165,11 +189,12 @@ export function AuthPages({
     name?: string,
     purpose: 'signup' | 'verify' | 'login' = 'verify'
   ): Promise<{ ok: boolean; error?: string; retryAfter?: number }> => {
+    const emailKey = email.trim().toLowerCase();
     try {
       const res = await fetch('/api/otp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name, purpose }),
+        body: JSON.stringify({ email: emailKey, name, purpose }),
       });
       const rawText = await res.text();
       let data: {
@@ -195,7 +220,7 @@ export function AuthPages({
         };
       }
       if (data.challengeToken) {
-        setOtpChallengeToken(data.challengeToken);
+        storeChallengeToken(emailKey, data.challengeToken);
       }
       return { ok: true };
     } catch {
@@ -222,6 +247,22 @@ export function AuthPages({
     if (mode !== 'verify-email' || otpSentOnce) return;
     const targetEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
     if (!targetEmail || autoSentForRef.current === targetEmail) return;
+
+    // Prevent duplicate auto-sends on page refresh / StrictMode remount within 30s
+    try {
+      const last = Number(sessionStorage.getItem(`cf_otp_last_sent:${targetEmail}`) || '0');
+      const ageMs = Date.now() - last;
+      if (last > 0 && ageMs < 60_000 && readStoredTokens(targetEmail).length > 0) {
+        autoSentForRef.current = targetEmail;
+        setOtpSentOnce(true);
+        setResendCooldown(Math.max(0, Math.ceil((30_000 - ageMs) / 1000)));
+        setVerifyNotice('Enter the 6-digit verification code sent to your email.');
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     autoSentForRef.current = targetEmail;
     let cancelled = false;
     (async () => {
@@ -489,13 +530,19 @@ export function AuthPages({
     setVerifyNotice(null);
     setSubmitting(true);
     try {
+      const emailKey = email.trim().toLowerCase();
+      const storedTokens = readStoredTokens(emailKey);
+      const allTokens = Array.from(
+        new Set([...(otpChallengeToken ? [otpChallengeToken] : []), ...storedTokens])
+      ).slice(0, 5);
       const res = await fetch('/api/otp/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email,
+          email: emailKey,
           code,
-          ...(otpChallengeToken ? { challengeToken: otpChallengeToken } : {}),
+          ...(allTokens[0] ? { challengeToken: allTokens[0] } : {}),
+          ...(allTokens.length > 0 ? { challengeTokens: allTokens } : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -507,6 +554,12 @@ export function AuthPages({
         return;
       }
 
+      try {
+        sessionStorage.removeItem(`cf_otp_tokens:${emailKey}`);
+        sessionStorage.removeItem(`cf_otp_last_sent:${emailKey}`);
+      } catch {
+        // ignore storage errors
+      }
       await markEmailOtpVerified(uid);
       const updatedProfile: UserProfile = {
         ...(user as UserProfile),

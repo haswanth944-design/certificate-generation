@@ -4,7 +4,8 @@ import { z } from 'zod';
 const verifyOtpSchema = z.object({
   email: z.string().trim().email('Invalid email address.').max(200),
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
-  challengeToken: z.string().min(10).max(1000),
+  challengeToken: z.string().min(10).max(1000).optional(),
+  challengeTokens: z.array(z.string().min(10).max(1000)).max(5).optional(),
 });
 
 function getOtpSecret() {
@@ -35,6 +36,29 @@ function safeEqualHex(a, b) {
   }
 }
 
+function checkChallengeToken(token, email, code, secret) {
+  const parts = token.split('.');
+  if (parts.length !== 2) return 'invalid';
+  const [payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  if (!safeEqualStr(sig, expectedSig)) return 'invalid';
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+    if (!decoded.email || !decoded.nonce || !decoded.otpHash || typeof decoded.exp !== 'number') {
+      return 'invalid';
+    }
+    if (decoded.email !== email) return 'invalid';
+    if (Date.now() > decoded.exp) return 'expired';
+    const candidateHash = crypto
+      .createHmac('sha256', secret)
+      .update(`${email}:${decoded.nonce}:${code.trim()}`)
+      .digest('hex');
+    return safeEqualHex(decoded.otpHash, candidateHash) ? 'match' : 'mismatch';
+  } catch {
+    return 'invalid';
+  }
+}
+
 export default function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed.' });
@@ -57,49 +81,45 @@ export default function handler(req, res) {
     return;
   }
 
+  const tokens = [
+    ...(parsed.data.challengeToken ? [parsed.data.challengeToken] : []),
+    ...(parsed.data.challengeTokens || []),
+  ].slice(0, 5);
+
+  if (tokens.length === 0) {
+    res.status(400).json({ error: 'No active OTP session found. Click "Resend 6-Digit OTP".' });
+    return;
+  }
+
   const secret = getOtpSecret();
-  const parts = parsed.data.challengeToken.split('.');
-  if (parts.length !== 2) {
-    res.status(400).json({ error: 'Invalid verification session. Click "Send 6-Digit OTP" again.' });
-    return;
-  }
-  const [payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-  if (!safeEqualStr(sig, expectedSig)) {
-    res.status(400).json({ error: 'Invalid verification session. Request a fresh OTP code.' });
-    return;
+  const email = parsed.data.email.toLowerCase().trim();
+  const code = parsed.data.code.trim();
+
+  let sawMismatch = false;
+  let sawExpired = false;
+  for (const tok of tokens) {
+    const result = checkChallengeToken(tok, email, code, secret);
+    if (result === 'match') {
+      const vPayload = Buffer.from(
+        JSON.stringify({ email, exp: Date.now() + 15 * 60 * 1000 })
+      ).toString('base64url');
+      const vSig = crypto.createHmac('sha256', secret).update(vPayload).digest('base64url');
+      res.status(200).json({ verified: true, verificationToken: `${vPayload}.${vSig}` });
+      return;
+    }
+    if (result === 'mismatch') sawMismatch = true;
+    if (result === 'expired') sawExpired = true;
   }
 
-  try {
-    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-    const email = parsed.data.email.toLowerCase().trim();
-    if (!decoded.email || !decoded.nonce || !decoded.otpHash || typeof decoded.exp !== 'number') {
-      res.status(400).json({ error: 'Corrupted verification session. Request a fresh OTP code.' });
-      return;
-    }
-    if (decoded.email !== email) {
-      res.status(400).json({ error: 'OTP does not match this email address.' });
-      return;
-    }
-    if (Date.now() > decoded.exp) {
-      res.status(400).json({ error: 'This OTP has expired. Please request a new code.' });
-      return;
-    }
-    const candidateHash = crypto
-      .createHmac('sha256', secret)
-      .update(`${email}:${decoded.nonce}:${parsed.data.code.trim()}`)
-      .digest('hex');
-    if (!safeEqualHex(decoded.otpHash, candidateHash)) {
-      res.status(400).json({ error: 'Incorrect 6-digit verification code. Please try again.' });
-      return;
-    }
-
-    const vPayload = Buffer.from(
-      JSON.stringify({ email, exp: Date.now() + 15 * 60 * 1000 })
-    ).toString('base64url');
-    const vSig = crypto.createHmac('sha256', secret).update(vPayload).digest('base64url');
-    res.status(200).json({ verified: true, verificationToken: `${vPayload}.${vSig}` });
-  } catch {
-    res.status(400).json({ error: 'Invalid verification session. Request a fresh OTP code.' });
+  if (sawMismatch) {
+    res.status(400).json({
+      error: 'Incorrect 6-digit verification code. Check the newest CertiForge email in your inbox.',
+    });
+    return;
   }
+  if (sawExpired) {
+    res.status(400).json({ error: 'This OTP has expired. Please request a new code.' });
+    return;
+  }
+  res.status(400).json({ error: 'Invalid verification session. Request a fresh OTP code.' });
 }

@@ -374,6 +374,7 @@ const verifyOtpSchema = z.object({
   email: z.string().trim().email('Invalid email address.').max(200),
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
   challengeToken: z.string().min(10).max(1000).optional(),
+  challengeTokens: z.array(z.string().min(10).max(1000)).max(5).optional(),
 });
 
 const sendCertEmailSchema = z.object({
@@ -618,14 +619,24 @@ async function startServer() {
       return;
     }
     const email = parsed.data.email.toLowerCase();
-    if (parsed.data.challengeToken) {
-      const check = verifyOtpChallenge(parsed.data.challengeToken, email, parsed.data.code);
-      if (!check.ok) {
-        res.status(400).json({ error: check.error || 'Incorrect or expired OTP code.' });
-        return;
+    const tokenList = Array.from(
+      new Set([
+        ...(parsed.data.challengeToken ? [parsed.data.challengeToken] : []),
+        ...(parsed.data.challengeTokens || []),
+      ])
+    ).slice(0, 5);
+    if (tokenList.length > 0) {
+      let lastErr = 'Incorrect or expired OTP code.';
+      for (const tok of tokenList) {
+        const check = verifyOtpChallenge(tok, email, parsed.data.code);
+        if (check.ok) {
+          otpStore.delete(email);
+          res.json({ verified: true, verificationToken: signVerificationToken(email) });
+          return;
+        }
+        if (check.error) lastErr = check.error;
       }
-      otpStore.delete(email);
-      res.json({ verified: true, verificationToken: signVerificationToken(email) });
+      res.status(400).json({ error: lastErr });
       return;
     }
 
