@@ -1,0 +1,6 @@
+{
+  "name": "CertiForge 3D",
+  "description": "Luxury enterprise certificate automation platform with interactive 3D hero, visual template studio, admin approval workflow, bulk CSV PDF/ZIP generation, and public QR verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

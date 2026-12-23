@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated platform user profile with role-based access control and account approval status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["admin", "designer", "teacher"] },
+        "requestedRole": { "type": "string", "enum": ["none", "designer", "teacher", "admin"] },
+        "accountStatus": { "type": "string", "enum": ["active", "pending", "rejected", "suspended"] },
+        "emailVerified": { "type": "boolean" },
+        "organization": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "CertificateTemplate": {
+      "title": "CertificateTemplate",
+      "description": "Visual certificate template designed in the studio and governed by approval workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+        "theme": { "type": "string", "enum": ["ivory-gold", "obsidian-gold", "emerald-gold", "navy-gold"] },
+        "backgroundColor": { "type": "string", "maxLength": 20 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "borderStyle": { "type": "string", "enum": ["ornate", "ribbon", "double-line", "minimal"] },
+        "elements": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "rejected", "published"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reviewerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "orientation", "theme", "backgroundColor", "accentColor", "borderStyle", "elements", "status", "creatorId", "creatorName", "createdAt", "updatedAt"]
+    },
+    "CertificateRecord": {
+      "title": "CertificateRecord",
+      "description": "Publicly verifiable issued certificate record containing no private email or phone PII.",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "issueDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "issuedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issuerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["valid", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["certificateId", "studentName", "eventName", "organization", "issueDate", "templateId", "templateTitle", "issuedBy", "issuerName", "batchId", "status", "createdAt"]
+    },
+    "GenerationBatch": {
+      "title": "GenerationBatch",
+      "description": "Summary record for a bulk CSV certificate generation run.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "totalCount": { "type": "number" },
+        "issuedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issuerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sampleNames": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templateId", "templateTitle", "eventName", "organization", "totalCount", "issuedBy", "issuerName", "sampleNames", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit trail entry for template reviews, publications, and certificate issuance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "designer", "teacher"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "actorRole", "action", "target", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app workflow notification for template reviews, role updates, and batch completions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["info", "success", "warning"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "title", "message", "type", "read", "createdAt"]
+    },
+    "EmailCampaign": {
+      "title": "EmailCampaign",
+      "description": "Automated certificate email distribution campaign metadata and aggregate counts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templateTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "campaignName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "totalRecipients": { "type": "number" },
+        "validRecipients": { "type": "number" },
+        "invalidRecipients": { "type": "number" },
+        "duplicateRecipients": { "type": "number" },
+        "sentCount": { "type": "number" },
+        "deliveredCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "pendingCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "processing", "completed", "partial", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "templateId", "campaignName", "totalRecipients", "validRecipients", "sentCount", "failedCount", "pendingCount", "status", "createdAt"]
+    },
+    "EmailRecipient": {
+      "title": "EmailRecipient",
+      "description": "Individual recipient delivery state for a certificate email campaign (scoped strictly to owning teacher and admins).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "recipientEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "issueDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "certificateId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "status": { "type": "string", "enum": ["pending", "processing", "sent", "delivered", "failed"] },
+        "resendMessageId": { "type": "string", "maxLength": 128 },
+        "errorMessage": { "type": "string", "maxLength": 400 },
+        "sentAt": { "type": "string", "format": "date-time" },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "retryCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "teacherId", "recipientName", "recipientEmail", "certificateId", "status", "retryCount"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing role assignment and basic account identity."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CertificateTemplate" },
+      "description": "Certificate design templates with draft, pending, approved, rejected, and published states."
+    },
+    "/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/CertificateRecord" },
+      "description": "Issued certificates readable individually by public QR verification without authentication."
+    },
+    "/generationBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/GenerationBatch" },
+      "description": "History of bulk CSV certificate generation batches."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Platform activity timeline for admins and actors."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Scoped notifications addressed to individual users."
+    },
+    "/emailCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/EmailCampaign" },
+      "description": "Automated certificate email distribution campaigns scoped to the owning teacher and admins."
+    },
+    "/emailCampaigns/{campaignId}/recipients/{recipientId}": {
+      "schema": { "$ref": "#/entities/EmailRecipient" },
+      "description": "Per-recipient email sending and webhook-confirmed delivery records."
+    }
+  }
+}

@@ -1,0 +1,509 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Primitives & Identity Helpers
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == '24761a05cd@lbrce.ac.in';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isActiveUserDoc() {
+      return isSignedIn()
+        && exists(userDocPath(request.auth.uid))
+        && (request.auth.token.email_verified == true || get(userDocPath(request.auth.uid)).data.emailVerified == true)
+        && (!('accountStatus' in get(userDocPath(request.auth.uid)).data) || get(userDocPath(request.auth.uid)).data.accountStatus == 'active');
+    }
+
+    function hasRole(roleName) {
+      return isActiveUserDoc() && get(userDocPath(request.auth.uid)).data.role == roleName;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || hasRole('admin');
+    }
+
+    function isDesigner() {
+      return isAdmin() || hasRole('designer');
+    }
+
+    function isTeacher() {
+      return isAdmin() || hasRole('teacher') || hasRole('designer');
+    }
+
+    function canSendCampaigns() {
+      return isAdmin() || hasRole('teacher');
+    }
+
+    function isValidShortString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'photoURL', 'role', 'requestedRole', 'accountStatus', 'emailVerified', 'organization', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidShortString(data.email, 3, 200)
+        && isValidShortString(data.displayName, 1, 120)
+        && isValidOptionalString(data, 'phone', 32)
+        && isValidOptionalString(data, 'photoURL', 500)
+        && isValidOptionalString(data, 'organization', 160)
+        && data.role in ['admin', 'designer', 'teacher']
+        && (!('requestedRole' in data) || data.requestedRole in ['none', 'designer', 'teacher', 'admin'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending', 'rejected', 'suspended'])
+        && (!('emailVerified' in data) || data.emailVerified is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'orientation', 'theme',
+          'backgroundColor', 'accentColor', 'borderStyle',
+          'elements', 'status', 'creatorId', 'creatorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'category', 'orientation', 'theme',
+          'backgroundColor', 'accentColor', 'borderStyle',
+          'elements', 'status', 'rejectionReason', 'creatorId', 'creatorName', 'reviewerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidShortString(data.title, 2, 120)
+        && isValidOptionalString(data, 'description', 400)
+        && isValidShortString(data.category, 1, 60)
+        && data.orientation in ['landscape', 'portrait']
+        && data.theme in ['ivory-gold', 'obsidian-gold', 'emerald-gold', 'navy-gold']
+        && isValidShortString(data.backgroundColor, 4, 20)
+        && isValidShortString(data.accentColor, 4, 20)
+        && data.borderStyle in ['ornate', 'ribbon', 'double-line', 'minimal']
+        && data.elements is list && data.elements.size() <= 60
+        && (data.elements.size() == 0 || data.elements[0] is map)
+        && data.status in ['draft', 'pending', 'approved', 'rejected', 'published']
+        && isValidOptionalString(data, 'rejectionReason', 300)
+        && isValidId(data.creatorId)
+        && isValidShortString(data.creatorName, 1, 120)
+        && isValidOptionalString(data, 'reviewerId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll([
+          'certificateId', 'studentName', 'eventName', 'organization', 'issueDate',
+          'templateId', 'templateTitle', 'issuedBy', 'issuerName', 'batchId', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'certificateId', 'studentName', 'eventName', 'organization', 'issueDate',
+          'templateId', 'templateTitle', 'issuedBy', 'issuerName', 'batchId', 'status', 'createdAt'
+        ])
+        && isValidId(data.certificateId)
+        && data.certificateId.size() >= 4 && data.certificateId.size() <= 64
+        && isValidShortString(data.studentName, 1, 160)
+        && isValidShortString(data.eventName, 1, 200)
+        && isValidShortString(data.organization, 1, 160)
+        && isValidShortString(data.issueDate, 1, 64)
+        && isValidId(data.templateId)
+        && isValidShortString(data.templateTitle, 1, 120)
+        && isValidId(data.issuedBy)
+        && isValidShortString(data.issuerName, 1, 120)
+        && isValidId(data.batchId)
+        && data.status in ['valid', 'revoked']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBatch(data) {
+      return data.keys().hasAll([
+          'id', 'templateId', 'templateTitle', 'eventName', 'organization',
+          'totalCount', 'issuedBy', 'issuerName', 'sampleNames', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'templateId', 'templateTitle', 'eventName', 'organization',
+          'totalCount', 'issuedBy', 'issuerName', 'sampleNames', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.templateId)
+        && isValidShortString(data.templateTitle, 1, 120)
+        && isValidShortString(data.eventName, 1, 200)
+        && isValidShortString(data.organization, 1, 160)
+        && data.totalCount is number && data.totalCount >= 1 && data.totalCount <= 5000
+        && isValidId(data.issuedBy)
+        && isValidShortString(data.issuerName, 1, 120)
+        && data.sampleNames is list && data.sampleNames.size() <= 10
+        && (data.sampleNames.size() == 0 || data.sampleNames[0] is string)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'actorRole', 'action', 'target', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorId', 'actorName', 'actorRole', 'action', 'target', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorId)
+        && isValidShortString(data.actorName, 1, 120)
+        && data.actorRole in ['admin', 'designer', 'teacher']
+        && isValidShortString(data.action, 1, 120)
+        && isValidShortString(data.target, 1, 200)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'recipientId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.recipientId)
+        && isValidShortString(data.title, 1, 120)
+        && isValidShortString(data.message, 1, 300)
+        && data.type in ['info', 'success', 'warning']
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailCampaign(data) {
+      return data.keys().hasAll([
+          'id', 'teacherId', 'templateId', 'campaignName',
+          'totalRecipients', 'validRecipients', 'sentCount', 'failedCount', 'pendingCount', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'teacherName', 'templateId', 'templateTitle',
+          'campaignName', 'eventName', 'organization', 'subject', 'body',
+          'totalRecipients', 'validRecipients', 'invalidRecipients', 'duplicateRecipients',
+          'sentCount', 'deliveredCount', 'failedCount', 'pendingCount',
+          'status', 'createdAt', 'updatedAt', 'completedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && isValidId(data.templateId)
+        && isValidShortString(data.campaignName, 1, 200)
+        && isValidOptionalString(data, 'teacherName', 120)
+        && isValidOptionalString(data, 'templateTitle', 120)
+        && isValidOptionalString(data, 'eventName', 200)
+        && isValidOptionalString(data, 'organization', 160)
+        && isValidOptionalString(data, 'subject', 220)
+        && isValidOptionalString(data, 'body', 4000)
+        && data.totalRecipients is number && data.totalRecipients >= 0 && data.totalRecipients <= 5000
+        && data.validRecipients is number && data.validRecipients >= 0 && data.validRecipients <= 5000
+        && data.sentCount is number && data.sentCount >= 0 && data.sentCount <= 5000
+        && data.failedCount is number && data.failedCount >= 0 && data.failedCount <= 5000
+        && data.pendingCount is number && data.pendingCount >= 0 && data.pendingCount <= 5000
+        && (!('deliveredCount' in data) || (data.deliveredCount is number && data.deliveredCount >= 0 && data.deliveredCount <= 5000))
+        && (!('invalidRecipients' in data) || (data.invalidRecipients is number && data.invalidRecipients >= 0))
+        && (!('duplicateRecipients' in data) || (data.duplicateRecipients is number && data.duplicateRecipients >= 0))
+        && data.status in ['draft', 'processing', 'completed', 'partial', 'failed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailRecipient(data) {
+      return data.keys().hasAll([
+          'id', 'campaignId', 'teacherId', 'recipientName', 'recipientEmail',
+          'certificateId', 'status', 'retryCount'
+        ])
+        && data.keys().hasOnly([
+          'id', 'campaignId', 'teacherId', 'recipientName', 'recipientEmail',
+          'eventName', 'organization', 'issueDate', 'certificateId', 'filename',
+          'status', 'resendMessageId', 'errorMessage', 'sentAt', 'deliveredAt', 'retryCount', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.campaignId)
+        && isValidId(data.teacherId)
+        && isValidShortString(data.recipientName, 1, 160)
+        && isValidShortString(data.recipientEmail, 3, 200)
+        && isValidOptionalString(data, 'eventName', 200)
+        && isValidOptionalString(data, 'organization', 160)
+        && isValidOptionalString(data, 'issueDate', 64)
+        && isValidId(data.certificateId)
+        && isValidOptionalString(data, 'filename', 180)
+        && data.status in ['pending', 'processing', 'sent', 'delivered', 'failed']
+        && isValidOptionalString(data, 'resendMessageId', 128)
+        && isValidOptionalString(data, 'errorMessage', 400)
+        && data.retryCount is number && data.retryCount >= 0 && data.retryCount <= 20;
+    }
+
+    // ---------------------------------------------------------
+    // 1. /users/{userId} — PII-Isolated User Profiles & RBAC
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      // Allow a newly registered user to read their own profile status (verify-email / pending-approval)
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      // Least-privilege signup: non-admins can ONLY create role == 'teacher' (never self-assign designer/admin)
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && incoming().role == 'admin' && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')) ||
+          (incoming().role == 'teacher' && (!('accountStatus' in incoming()) || incoming().accountStatus in ['active', 'pending']) && (!('requestedRole' in incoming()) || incoming().requestedRole in ['none', 'designer', 'teacher']))
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'accountStatus', 'emailVerified', 'organization', 'phone', 'displayName', 'photoURL', 'updatedAt'])) ||
+          (request.auth.uid == userId
+            && incoming().role == existing().role
+            && (!('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus)
+            && (!('requestedRole' in incoming()) || incoming().requestedRole in ['none', 'designer', 'teacher'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoURL', 'organization', 'requestedRole', 'emailVerified', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 2. /templates/{templateId} — Certificate Designer & Workflow
+    // ---------------------------------------------------------
+    match /templates/{templateId} {
+      allow get: if (isActiveUserDoc() || isAdmin()) && isValidId(templateId) && (
+        existing().status == 'published' ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow list: if (isActiveUserDoc() || isAdmin()) && (
+        resource.data.status == 'published' ||
+        resource.data.creatorId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if (isAdmin() || isDesigner())
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && incoming().id == templateId
+        && incoming().creatorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().status in ['draft', 'pending', 'published']) ||
+          (isDesigner() && incoming().status in ['draft', 'pending'])
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && incoming().id == existing().id
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Admin: full lifecycle control (approve, reject, publish, unpublish, edit)
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'category', 'orientation', 'theme',
+            'backgroundColor', 'accentColor', 'borderStyle', 'elements',
+            'status', 'rejectionReason', 'reviewerId', 'updatedAt'
+          ])) ||
+          // Creator Designer: edit draft/rejected and submit for approval
+          (isActiveUserDoc()
+            && existing().creatorId == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'orientation', 'theme',
+              'backgroundColor', 'accentColor', 'borderStyle', 'elements',
+              'status', 'rejectionReason', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(templateId) && (
+        isAdmin() || (isActiveUserDoc() && existing().creatorId == request.auth.uid && existing().status in ['draft', 'rejected'])
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 3. /certificates/{certId} — Public QR Verification (Zero PII)
+    // ---------------------------------------------------------
+    match /certificates/{certId} {
+      // Public read for a single certificate ID so QR codes work without sign-in
+      allow get: if isValidId(certId);
+
+      // List strictly scoped to active issuer or Admin (no public scraping)
+      allow list: if isAdmin() || (isActiveUserDoc() && resource.data.issuedBy == request.auth.uid);
+
+      allow create: if isTeacher()
+        && isValidId(certId)
+        && isValidCertificate(incoming())
+        && incoming().certificateId == certId
+        && incoming().issuedBy == request.auth.uid
+        && incoming().status == 'valid'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/templates/$(incoming().templateId))
+        && get(/databases/$(database)/documents/templates/$(incoming().templateId)).data.status == 'published';
+
+      allow update: if isAdmin()
+        && isValidId(certId)
+        && isValidCertificate(incoming())
+        && incoming().certificateId == existing().certificateId
+        && incoming().issuedBy == existing().issuedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isAdmin() && isValidId(certId);
+    }
+
+    // ---------------------------------------------------------
+    // 4. /generationBatches/{batchId} — Bulk Generation History
+    // ---------------------------------------------------------
+    match /generationBatches/{batchId} {
+      allow get: if isValidId(batchId) && (
+        isAdmin() || (isActiveUserDoc() && existing().issuedBy == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (isActiveUserDoc() && resource.data.issuedBy == request.auth.uid);
+
+      allow create: if isTeacher()
+        && isValidId(batchId)
+        && isValidBatch(incoming())
+        && incoming().id == batchId
+        && incoming().issuedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(batchId);
+    }
+
+    // ---------------------------------------------------------
+    // 5. /activityLogs/{logId} — Audit Timeline
+    // ---------------------------------------------------------
+    match /activityLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if (isActiveUserDoc() || isAdmin())
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 6. /notifications/{notifId} — Scoped User Notifications
+    // ---------------------------------------------------------
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (
+        isAdmin() || (isActiveUserDoc() && existing().recipientId == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (isActiveUserDoc() && resource.data.recipientId == request.auth.uid);
+
+      allow create: if (isActiveUserDoc() || isAdmin())
+        && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().id == notifId
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().recipientId == existing().recipientId
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || (isActiveUserDoc() && existing().recipientId == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if isValidId(notifId) && (
+        isAdmin() || (isActiveUserDoc() && existing().recipientId == request.auth.uid)
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 7. /emailCampaigns/{campaignId} & recipients subcollection
+    //    Strictly scoped: Teachers own their campaigns, Admins view all, Designers cannot send
+    // ---------------------------------------------------------
+    match /emailCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        isAdmin() || (canSendCampaigns() && existing().teacherId == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (canSendCampaigns() && resource.data.teacherId == request.auth.uid);
+
+      allow create: if canSendCampaigns()
+        && isValidId(campaignId)
+        && isValidEmailCampaign(incoming())
+        && incoming().id == campaignId
+        && incoming().teacherId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(campaignId)
+        && isValidEmailCampaign(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || (canSendCampaigns() && existing().teacherId == request.auth.uid));
+
+      allow delete: if isAdmin() && isValidId(campaignId);
+
+      match /recipients/{recipientId} {
+        allow get: if isValidId(campaignId) && isValidId(recipientId) && (
+          isAdmin() || (canSendCampaigns() && existing().teacherId == request.auth.uid)
+        );
+
+        allow list: if isAdmin() || (canSendCampaigns() && resource.data.teacherId == request.auth.uid);
+
+        allow create: if canSendCampaigns()
+          && isValidId(campaignId)
+          && isValidId(recipientId)
+          && isValidEmailRecipient(incoming())
+          && incoming().id == recipientId
+          && incoming().campaignId == campaignId
+          && incoming().teacherId == request.auth.uid;
+
+        allow update: if isValidId(campaignId)
+          && isValidId(recipientId)
+          && isValidEmailRecipient(incoming())
+          && incoming().id == existing().id
+          && incoming().campaignId == existing().campaignId
+          && incoming().teacherId == existing().teacherId
+          && (isAdmin() || (canSendCampaigns() && existing().teacherId == request.auth.uid));
+
+        allow delete: if isAdmin() && isValidId(campaignId) && isValidId(recipientId);
+      }
+    }
+  }
+}

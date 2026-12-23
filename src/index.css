@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-obsidian: #080808;
+  --color-charcoal: #111111;
+  --color-surface: #151412;
+  --color-gold: #D4AF37;
+  --color-champagne: #F5D47A;
+  --color-gold-dark: #8C6820;
+  --color-ivory: #F8F5ED;
+  --color-muted: #A6A09A;
+
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-script: "Great Vibes", cursive;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #080808;
+    color: #F8F5ED;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #080808;
+    color: #F8F5ED;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+/* Luxury gold typography gradient */
+.text-gold-gradient {
+  background: linear-gradient(135deg, #F5D47A 0%, #D4AF37 45%, #B88A28 80%, #F5D47A 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.btn-gold {
+  background: linear-gradient(135deg, #F5D47A 0%, #D4AF37 55%, #B88A28 100%);
+  color: #080808;
+  box-shadow: 0 8px 30px -10px rgba(212, 175, 55, 0.55);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-gold:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 12px 36px -8px rgba(245, 212, 122, 0.65);
+  transform: translateY(-1px);
+}
+
+.btn-gold:active {
+  transform: translateY(0px) scale(0.99);
+}
+
+.panel-obsidian {
+  background: linear-gradient(180deg, rgba(20, 14, 10, 0.78) 0%, rgba(12, 8, 5, 0.84) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.24);
+}
+
+.panel-hairline {
+  background-color: rgba(15, 11, 8, 0.76);
+  border: 1px solid rgba(245, 212, 122, 0.14);
+}
+
+.gold-divider {
+  background: linear-gradient(90deg, transparent 0%, rgba(212, 175, 55, 0.35) 50%, transparent 100%);
+  height: 1px;
+}
+
+/* Custom slim gold scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0b0a;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.5);
+}
+
+/* Subtle gold ambient glow for reduced motion / WebGL fallback */
+.gold-halo {
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 50%,
+    rgba(212, 175, 55, 0.2) 0%,
+    rgba(140, 104, 32, 0.08) 45%,
+    transparent 75%
+  );
+}
+
+/* Keep browser-autofilled inputs obsidian dark with ivory text */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #0a0705 inset !important;
+  -webkit-text-fill-color: #f8f5ed !important;
+  caret-color: #f5d47a !important;
+  transition: background-color 9999s ease-out 0s;
+}
