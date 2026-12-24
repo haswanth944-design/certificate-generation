@@ -4,10 +4,67 @@ import JSZip from 'jszip';
 import type { CertificateTemplate } from '../types.ts';
 import { getCanvasDimensions, interpolateText, THEME_PALETTES } from './templates.ts';
 
-export function buildVerifyUrl(certificateId: string): string {
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://certiforge.app';
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
-  return `${origin}${pathname}#/verify/${encodeURIComponent(certificateId)}`;
+const VERIFY_BASE_URL_KEY = 'certiforge_verify_base_url';
+
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function getDefaultVerifyBaseUrl(): string {
+  const envUrl =
+    typeof import.meta !== 'undefined' && import.meta.env?.VITE_APP_URL
+      ? normalizeBaseUrl(String(import.meta.env.VITE_APP_URL))
+      : '';
+  if (envUrl) return envUrl;
+  if (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)) {
+    return window.location.origin;
+  }
+  return '';
+}
+
+export function getSavedVerifyBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = normalizeBaseUrl(window.localStorage.getItem(VERIFY_BASE_URL_KEY) || '');
+      if (saved) return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return getDefaultVerifyBaseUrl();
+}
+
+export function saveVerifyBaseUrl(raw: string): string {
+  const normalized = normalizeBaseUrl(raw);
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(VERIFY_BASE_URL_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(VERIFY_BASE_URL_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+export function buildVerifyUrl(certificateId: string, overrideBaseUrl?: string): string {
+  const base =
+    (overrideBaseUrl ? normalizeBaseUrl(overrideBaseUrl) : '') ||
+    getSavedVerifyBaseUrl() ||
+    'https://localhost';
+  return `${base}/verify/${encodeURIComponent(certificateId)}`;
 }
 
 export async function generateQrDataUrl(text: string, darkColor = '#1C1710', lightColor = '#FFFFFF'): Promise<string> {

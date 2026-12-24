@@ -43,7 +43,11 @@ import {
 import {
   buildVerifyUrl,
   generateCertificatePdfBytes,
+  getDefaultVerifyBaseUrl,
+  getSavedVerifyBaseUrl,
+  normalizeBaseUrl,
   sanitizeFileName,
+  saveVerifyBaseUrl,
   triggerBlobDownload,
 } from '../lib/pdfGenerator.ts';
 import JSZip from 'jszip';
@@ -155,6 +159,7 @@ export function EmailDistribution({
 
   // Draft editor state (when arriving from Bulk Generator)
   const [campaignName, setCampaignName] = useState('');
+  const [verifyBaseUrl, setVerifyBaseUrl] = useState(() => getSavedVerifyBaseUrl());
   const [subject, setSubject] = useState(DEFAULT_SUBJECT);
   const [body, setBody] = useState(DEFAULT_BODY);
   const [draftPreviewIdx, setDraftPreviewIdx] = useState(0);
@@ -403,7 +408,8 @@ export function EmailDistribution({
                 date: target.issueDate,
                 certificate_id: target.certificateId,
               };
-              const verifyUrl = buildVerifyUrl(target.certificateId);
+              const normalizedBase = normalizeBaseUrl(verifyBaseUrl) || getSavedVerifyBaseUrl();
+              const verifyUrl = buildVerifyUrl(target.certificateId, normalizedBase);
               const vars = { ...rowValues, verify_url: verifyUrl };
 
               const pdfBytes = await generateCertificatePdfBytes(template, rowValues);
@@ -634,7 +640,7 @@ export function EmailDistribution({
       sent_at: r.sentAt ? String(r.sentAt) : '',
       delivered_at: r.deliveredAt ? String(r.deliveredAt) : '',
       error_message: r.errorMessage || '',
-      verify_url: buildVerifyUrl(r.certificateId),
+      verify_url: buildVerifyUrl(r.certificateId, normalizeBaseUrl(verifyBaseUrl) || undefined),
     }));
     const csv = Papa.unparse(rows);
     triggerBlobDownload(
@@ -644,14 +650,21 @@ export function EmailDistribution({
   };
 
   // Draft preview data
+  const activeVerifyBaseUrl = normalizeBaseUrl(verifyBaseUrl) || getSavedVerifyBaseUrl();
+  const isLocalOrPreviewUrl =
+    /localhost|127\.0\.0\.1|ais-dev-|ais-pre-/i.test(activeVerifyBaseUrl);
   const draftSampleRow = pendingDraft?.rows[Math.min(draftPreviewIdx, Math.max(0, pendingDraft.rows.length - 1))] || null;
+  const draftSampleVerifyUrl = useMemo(() => {
+    if (!draftSampleRow) return '';
+    return buildVerifyUrl(draftSampleRow.certificate_id || 'CF-SAMPLE', activeVerifyBaseUrl);
+  }, [draftSampleRow, activeVerifyBaseUrl]);
   const draftSampleVars = useMemo(() => {
     if (!draftSampleRow) return {};
     return {
       ...draftSampleRow,
-      verify_url: buildVerifyUrl(draftSampleRow.certificate_id || 'CF-SAMPLE'),
+      verify_url: draftSampleVerifyUrl,
     };
-  }, [draftSampleRow]);
+  }, [draftSampleRow, draftSampleVerifyUrl]);
   const draftPreviewFilename = draftSampleRow
     ? `${sanitizeFileName(draftSampleRow.student_name)}_Certificate_${sanitizeFileName(draftSampleRow.event_name)}.pdf`
     : 'StudentName_Certificate_EventName.pdf';
@@ -798,6 +811,50 @@ export function EmailDistribution({
                 />
               </label>
 
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="verify-base-url" className="text-xs text-[#A6A09A]">
+                    Verification Portal URL
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const def = getDefaultVerifyBaseUrl();
+                      setVerifyBaseUrl(def);
+                      saveVerifyBaseUrl('');
+                    }}
+                    className="text-[10px] text-[#D4AF37] hover:text-[#F5D47A] cursor-pointer"
+                  >
+                    Use Current Site
+                  </button>
+                </div>
+                <input
+                  id="verify-base-url"
+                  type="url"
+                  value={verifyBaseUrl}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setVerifyBaseUrl(next);
+                    if (normalizeBaseUrl(next)) saveVerifyBaseUrl(next);
+                  }}
+                  onBlur={() => {
+                    const saved = saveVerifyBaseUrl(verifyBaseUrl);
+                    setVerifyBaseUrl(saved || getDefaultVerifyBaseUrl());
+                  }}
+                  placeholder="https://your-app.vercel.app"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0A07] border border-[#F8F5ED]/12 focus:border-[#D4AF37] focus:outline-none text-xs font-mono text-[#F8F5ED]"
+                />
+                {isLocalOrPreviewUrl ? (
+                  <p className="text-[11px] text-[#F5D47A] leading-relaxed">
+                    Currently using a preview/local URL. Enter your live Vercel URL above so emailed buttons and PDF QR codes work for recipients.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#A6A09A] leading-relaxed">
+                    Used for the email button and QR code printed inside each PDF certificate.
+                  </p>
+                )}
+              </div>
+
               <label className="block text-xs text-[#A6A09A]">
                 Email Subject
                 <input
@@ -892,6 +949,17 @@ export function EmailDistribution({
                   <span className="font-semibold text-[#CFC8BC]">Attachment:</span>{' '}
                   <span className="font-mono text-[#F5D47A] break-all">{draftPreviewFilename}</span>
                 </p>
+                <p className="text-[#A6A09A]">
+                  <span className="font-semibold text-[#CFC8BC]">Verify Link:</span>{' '}
+                  <a
+                    href={draftSampleVerifyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-sky-300 hover:text-sky-200 underline break-all"
+                  >
+                    {draftSampleVerifyUrl}
+                  </a>
+                </p>
               </div>
 
               {/* Rendered Black-and-Gold Email Card */}
@@ -928,10 +996,15 @@ export function EmailDistribution({
                   </div>
 
                   <div className="text-center pt-1">
-                    <span className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#F5D47A] to-[#D4AF37] text-[#080808] text-xs font-bold">
+                    <a
+                      href={draftSampleVerifyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#F5D47A] to-[#D4AF37] text-[#080808] text-xs font-bold hover:brightness-105 transition"
+                    >
                       <ShieldCheck className="w-3.5 h-3.5" />
                       Verify Certificate Authenticity
-                    </span>
+                    </a>
                   </div>
                 </div>
               </div>

@@ -14,6 +14,12 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 
 function parseHashRoute(): AppRoute {
   if (typeof window === 'undefined') return { view: 'landing' };
+  const pathname = window.location.pathname || '/';
+  if (pathname.startsWith('/verify/')) {
+    const certId = decodeURIComponent(pathname.replace('/verify/', '').split('/')[0].split('?')[0]);
+    if (certId) return { view: 'verify', certificateId: certId };
+  }
+  if (pathname === '/verify') return { view: 'verify' };
   const hash = window.location.hash.replace(/^#/, '');
   if (hash.startsWith('/verify/')) {
     const certId = decodeURIComponent(hash.replace('/verify/', '').split('?')[0]);
@@ -71,6 +77,10 @@ export default function App() {
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
     const target = routeToHash(next);
+    if (window.location.pathname !== '/' && window.location.pathname.startsWith('/verify')) {
+      window.history.replaceState(null, '', target ? `/#${target}` : '/');
+      return;
+    }
     if (window.location.hash.replace(/^#/, '') !== target) {
       window.location.hash = target;
     }
