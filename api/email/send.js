@@ -1,13 +1,75 @@
+import crypto from 'crypto';
 import nodemailer from 'nodemailer';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import { z } from 'zod';
 
-const firebaseProjectId = (process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0838594064').trim();
+const firebaseProjectId = (process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0838594064')
+  .replace(/^["']|["']$/g, '')
+  .trim();
 
-function getAdminAuth() {
-  const app = getApps().length > 0 ? getApp() : initializeApp({ projectId: firebaseProjectId });
-  return getAuth(app);
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts = null;
+let cachedCertsExpiresAt = 0;
+
+async function getGooglePublicCerts(forceRefresh = false) {
+  if (!forceRefresh && cachedCerts && Date.now() < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
+  const resp = await fetch(GOOGLE_CERTS_URL);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Google public keys (${resp.status})`);
+  }
+  const certs = await resp.json();
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const match = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = match ? Math.max(60, Number(match[1])) : 3600;
+  cachedCerts = certs;
+  cachedCertsExpiresAt = Date.now() + maxAgeSec * 1000;
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken, projectId) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw new Error('Malformed token');
+  const [headerB64, payloadB64, sigB64] = parts;
+
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf-8'));
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8'));
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Invalid token header');
+  }
+
+  let certs = await getGooglePublicCerts(false);
+  let cert = certs[header.kid];
+  if (!cert) {
+    certs = await getGooglePublicCerts(true);
+    cert = certs[header.kid];
+  }
+  if (!cert) {
+    throw new Error('Unknown signing key');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = Buffer.from(sigB64, 'base64url');
+  if (!verifier.verify(cert, sigBuf)) {
+    throw new Error('Invalid token signature');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== projectId) throw new Error('Invalid audience');
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Invalid issuer');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub) throw new Error('Missing subject');
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('Token expired');
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 60) {
+    throw new Error('Token issued in future');
+  }
+
+  return payload;
 }
 
 function escapeHtml(raw) {
@@ -130,9 +192,11 @@ export default async function handler(req, res) {
   }
   const idToken = authHeader.slice(7).trim();
   try {
-    await getAdminAuth().verifyIdToken(idToken);
-  } catch {
-    res.status(401).json({ error: 'Invalid or expired sign-in token. Please sign in again.' });
+    await verifyFirebaseIdToken(idToken, firebaseProjectId);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Invalid token';
+    console.error('Firebase token verification failed:', reason);
+    res.status(401).json({ error: `Authentication failed (${reason}). Please sign in again.` });
     return;
   }
 

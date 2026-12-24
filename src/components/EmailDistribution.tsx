@@ -375,7 +375,7 @@ export function EmailDistribution({
 
     try {
       await recalcCampaignCounts(campaign.id, currentList, 'processing');
-      const CONCURRENCY = 2;
+      const CONCURRENCY = 1;
 
       for (let i = 0; i < targets.length; i += CONCURRENCY) {
         if (cancelQueueRef.current) {
@@ -446,12 +446,20 @@ export function EmailDistribution({
                 }),
               });
 
-              const data = (await resp.json()) as {
+              const rawText = await resp.text();
+              let data: {
                 ok?: boolean;
                 resendMessageId?: string;
                 sentAt?: string;
                 error?: string;
-              };
+              } = {};
+              if (rawText) {
+                try {
+                  data = JSON.parse(rawText);
+                } catch {
+                  throw new Error(`HTTP ${resp.status}: ${rawText.slice(0, 140) || 'Unexpected server response'}`);
+                }
+              }
 
               if (!resp.ok || !data.ok) {
                 throw new Error(data.error || `Server error (${resp.status})`);
@@ -490,7 +498,7 @@ export function EmailDistribution({
 
         await recalcCampaignCounts(campaign.id, currentList);
         if (i + CONCURRENCY < targets.length && !cancelQueueRef.current) {
-          await new Promise((r) => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 350));
         }
       }
 
@@ -825,7 +833,7 @@ export function EmailDistribution({
                     }}
                     className="text-[10px] text-[#D4AF37] hover:text-[#F5D47A] cursor-pointer"
                   >
-                    Use Current Site
+                    Use Default URL
                   </button>
                 </div>
                 <input
@@ -841,7 +849,7 @@ export function EmailDistribution({
                     const saved = saveVerifyBaseUrl(verifyBaseUrl);
                     setVerifyBaseUrl(saved || getDefaultVerifyBaseUrl());
                   }}
-                  placeholder="https://your-app.vercel.app"
+                  placeholder="https://certificate-generation-team4.vercel.app"
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0A07] border border-[#F8F5ED]/12 focus:border-[#D4AF37] focus:outline-none text-xs font-mono text-[#F8F5ED]"
                 />
                 {isLocalOrPreviewUrl ? (
@@ -1247,15 +1255,22 @@ export function EmailDistribution({
                                   <ExternalLink className="w-3 h-3" />
                                 </button>
                               </td>
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium capitalize ${statusBadgeStyle(rec.status)}`}
-                                >
-                                  {rec.status === 'processing' && <Loader2 className="w-3 h-3 animate-spin" />}
-                                  {rec.status === 'delivered' && <CheckCircle2 className="w-3 h-3" />}
-                                  {rec.status === 'pending' && <Clock className="w-3 h-3" />}
-                                  {rec.status}
-                                </span>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-col items-start gap-1">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium capitalize whitespace-nowrap ${statusBadgeStyle(rec.status)}`}
+                                  >
+                                    {rec.status === 'processing' && <Loader2 className="w-3 h-3 animate-spin" />}
+                                    {rec.status === 'delivered' && <CheckCircle2 className="w-3 h-3" />}
+                                    {rec.status === 'pending' && <Clock className="w-3 h-3" />}
+                                    {rec.status}
+                                  </span>
+                                  {rec.status === 'failed' && rec.errorMessage && (
+                                    <span className="text-[10px] text-rose-300/90 max-w-[240px] truncate" title={rec.errorMessage}>
+                                      {rec.errorMessage}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
@@ -1338,7 +1353,7 @@ export function EmailDistribution({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#A6A09A]">Batch Pacing</span>
-                <span className="text-[#CFC8BC]">2 emails / 600ms</span>
+                <span className="text-[#CFC8BC]">1 email / 350ms</span>
               </div>
             </div>
 

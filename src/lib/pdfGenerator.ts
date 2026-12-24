@@ -5,6 +5,7 @@ import type { CertificateTemplate } from '../types.ts';
 import { getCanvasDimensions, interpolateText, THEME_PALETTES } from './templates.ts';
 
 const VERIFY_BASE_URL_KEY = 'certiforge_verify_base_url';
+const DEFAULT_PUBLIC_VERIFY_URL = 'https://certificate-generation-team4.vercel.app';
 
 export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -25,17 +26,16 @@ export function getDefaultVerifyBaseUrl(): string {
       ? normalizeBaseUrl(String(import.meta.env.VITE_APP_URL))
       : '';
   if (envUrl) return envUrl;
-  if (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)) {
-    return window.location.origin;
-  }
-  return '';
+  return DEFAULT_PUBLIC_VERIFY_URL;
 }
 
 export function getSavedVerifyBaseUrl(): string {
   if (typeof window !== 'undefined') {
     try {
       const saved = normalizeBaseUrl(window.localStorage.getItem(VERIFY_BASE_URL_KEY) || '');
-      if (saved) return saved;
+      if (saved && !/localhost|127\.0\.0\.1|ais-dev-|ais-pre-/i.test(saved)) {
+        return saved;
+      }
     } catch {
       // ignore storage errors
     }
@@ -63,7 +63,7 @@ export function buildVerifyUrl(certificateId: string, overrideBaseUrl?: string):
   const base =
     (overrideBaseUrl ? normalizeBaseUrl(overrideBaseUrl) : '') ||
     getSavedVerifyBaseUrl() ||
-    'https://localhost';
+    DEFAULT_PUBLIC_VERIFY_URL;
   return `${base}/verify/${encodeURIComponent(certificateId)}`;
 }
 
@@ -575,8 +575,8 @@ export async function generateCertificatePdfBytes(
   template: CertificateTemplate,
   values: Record<string, string>
 ): Promise<Uint8Array> {
-  const canvas = await renderCertificateToCanvas(template, values, 2.2);
-  const pngDataUrl = canvas.toDataURL('image/png', 1.0);
+  const canvas = await renderCertificateToCanvas(template, values, 2.0);
+  const jpgDataUrl = canvas.toDataURL('image/jpeg', 0.88);
 
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`Certificate — ${values.student_name || 'Recipient'}`);
@@ -585,8 +585,8 @@ export async function generateCertificatePdfBytes(
   pdfDoc.setCreator('CertiForge 3D');
   pdfDoc.setKeywords(['certificate', values.certificate_id || '', template.title]);
 
-  const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
-  const embedded = await pdfDoc.embedPng(pngBytes);
+  const jpgBytes = await fetch(jpgDataUrl).then((r) => r.arrayBuffer());
+  const embedded = await pdfDoc.embedJpg(jpgBytes);
 
   // Exact A4 dimensions in PDF points
   const pageWidth = template.orientation === 'landscape' ? 841.89 : 595.28;
